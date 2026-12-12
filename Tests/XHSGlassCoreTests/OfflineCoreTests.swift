@@ -26,6 +26,8 @@ final class OfflineCoreTests: XCTestCase {
     func testDuplicateKeysAreReportedIncludingNestedObjects() throws {
         let data = Data(#"{"outer":{"same":true,"same":false},"top":1,"top":2}"#.utf8)
         let document = try StrictJSONParser().parse(data)
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertFalse(document.duplicateKeyPathsTruncated)
         XCTAssertEqual(document.duplicateKeyPaths, ["$[\"outer\"][\"same\"]", "$[\"top\"]"])
     }
 
@@ -84,6 +86,9 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertThrowsError(try StrictJSONParser(maximumNestingDepth: -1).parse(Data("null".utf8)))
         XCTAssertThrowsError(try StrictJSONParser(maximumStringTokenBytes: -1).parse(Data("null".utf8)))
         XCTAssertThrowsError(try StrictJSONParser(maximumNodeCount: -1).parse(Data("null".utf8)))
+        XCTAssertThrowsError(try StrictJSONParser(maximumNumberTokenBytes: -1).parse(Data("null".utf8)))
+        XCTAssertThrowsError(try StrictJSONParser(maximumDuplicateKeyPaths: -1).parse(Data("null".utf8)))
+        XCTAssertThrowsError(try StrictJSONParser(maximumDuplicateKeyPathBytes: -1).parse(Data("null".utf8)))
     }
 
     func testStringTokenLimitRejectsOversizedStrings() throws {
@@ -156,6 +161,48 @@ final class OfflineCoreTests: XCTestCase {
             globalError: nil
         )
         XCTAssertFalse(DiagnosticReport(audit: emptyResult).isConclusive)
+    }
+
+    func testDuplicateDetectionSurvivesPathCountLimit() throws {
+        let parser = StrictJSONParser(maximumDuplicateKeyPaths: 1)
+        let document = try parser.parse(Data(#"{"a":1,"a":2,"b":3,"b":4}"#.utf8))
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths.count, 1)
+        XCTAssertTrue(document.duplicateKeyPathsTruncated)
+        let audit = ConfigurationAuditor.audit(document)
+        XCTAssertTrue(audit.findings.allSatisfy { $0.status == .undetermined })
+        XCTAssertNotNil(audit.globalError)
+    }
+
+    func testDuplicateDetectionSurvivesPathLengthLimit() throws {
+        let parser = StrictJSONParser(maximumDuplicateKeyPathBytes: 8)
+        let document = try parser.parse(Data(#"{"long-key":1,"long-key":2}"#.utf8))
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertTrue(document.duplicateKeyPaths.isEmpty)
+        XCTAssertTrue(document.duplicateKeyPathsTruncated)
+        let audit = ConfigurationAuditor.audit(document)
+        XCTAssertNotNil(audit.globalError)
+        XCTAssertTrue(audit.findings.allSatisfy { $0.status == .undetermined })
+    }
+
+    func testNumberTokenLengthLimit() throws {
+        let parser = StrictJSONParser(maximumNumberTokenBytes: 4)
+        XCTAssertNoThrow(try parser.parse(Data("1234".utf8)))
+        XCTAssertThrowsError(try parser.parse(Data("12345".utf8))) { error in
+            XCTAssertEqual(error as? StrictJSONError, .numberLimitExceeded)
+        }
+        XCTAssertThrowsError(try parser.parse(Data("-1.2e3".utf8))) { error in
+            XCTAssertEqual(error as? StrictJSONError, .numberLimitExceeded)
+        }
+    }
+
+    func testDuplicatePathLengthIsBoundedForDeepNesting() throws {
+        let parser = StrictJSONParser(maximumNestingDepth: 8,
+                                      maximumDuplicateKeyPathBytes: 24)
+        let document = try parser.parse(Data(#"{"a":{"b":{"c":{"d":{"same":1,"same":2}}}}}"#.utf8))
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertTrue(document.duplicateKeyPathsTruncated)
+        XCTAssertTrue(document.duplicateKeyPaths.allSatisfy { $0.utf8.count <= 24 })
     }
 
 }
