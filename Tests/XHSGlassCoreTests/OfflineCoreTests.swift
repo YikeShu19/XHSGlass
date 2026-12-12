@@ -133,14 +133,14 @@ final class OfflineCoreTests: XCTestCase {
     }
 
     func testStringDecoderPreservesEscapesAndUnicode() throws {
-        let escaped = Data(#"\"\\\"\\\\\\/\\b\\f\\n\\r\\t\""#.utf8)
+        let escaped = Data(#""\"\\\/\b\f\n\r\t""#.utf8)
         let escapedDocument = try StrictJSONParser().parse(escaped)
         guard case let .string(escapedValue) = escapedDocument.root else {
             return XCTFail("字符串令牌应解码为字符串")
         }
-        XCTAssertEqual(escapedValue, "\"\\/\\u{8}\\u{C}\\n\\r\\t")
+        XCTAssertEqual(escapedValue, "\"\\/\u{8}\u{C}\n\r\t")
 
-        let unicodeDocument = try StrictJSONParser().parse(Data(#"\"\\u4E2D\\uD83D\\uDE00\""#.utf8))
+        let unicodeDocument = try StrictJSONParser().parse(Data(#""\u4E2D\uD83D\uDE00""#.utf8))
         guard case let .string(unicodeValue) = unicodeDocument.root else {
             return XCTFail("Unicode转义应解码为字符串")
         }
