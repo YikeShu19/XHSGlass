@@ -114,6 +114,18 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertFalse(DiagnosticReport(audit: result).isConclusive)
     }
 
+    func testNestedDuplicateInsideNonObjectRootRemainsUndetermined() throws {
+        let data = Data(#"[{"flag":1,"flag":2}]"#.utf8)
+        let document = try StrictJSONParser().parse(data)
+        let result = ConfigurationAuditor.audit(document)
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[0][\"flag\"]"])
+        XCTAssertTrue(result.findings.allSatisfy { $0.status == .undetermined })
+        XCTAssertNotNil(result.globalError)
+        XCTAssertFalse(DiagnosticReport(audit: result).isConclusive)
+    }
+
     func testNonObjectRootIsUndetermined() throws {
         let document = try StrictJSONParser().parse(Data("[true,false]".utf8))
         let result = ConfigurationAuditor.audit(document)
