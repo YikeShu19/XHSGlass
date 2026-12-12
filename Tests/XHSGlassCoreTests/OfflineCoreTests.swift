@@ -26,7 +26,7 @@ final class OfflineCoreTests: XCTestCase {
     func testDuplicateKeysAreReportedIncludingNestedObjects() throws {
         let data = Data(#"{"outer":{"same":true,"same":false},"top":1,"top":2}"#.utf8)
         let document = try StrictJSONParser().parse(data)
-        XCTAssertEqual(document.duplicateKeyPaths, ["$.outer.same", "$.top"])
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"outer\"][\"same\"]", "$[\"top\"]"])
     }
 
     func testFiveStatusesAndUnknownKeys() throws {
