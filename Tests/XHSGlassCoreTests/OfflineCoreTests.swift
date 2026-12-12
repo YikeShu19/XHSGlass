@@ -304,6 +304,54 @@ final class OfflineCoreTests: XCTestCase {
         }
     }
 
+    func testDuplicateKeyPathCountLimitCanBeZero() throws {
+        let parser = StrictJSONParser(maximumDuplicateKeyPaths: 0)
+        let document = try parser.parse(Data(#"{"flag":1,"flag":2}"#.utf8))
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertTrue(document.duplicateKeyPaths.isEmpty)
+        XCTAssertTrue(document.duplicateKeyPathsTruncated)
+
+        let audit = ConfigurationAuditor.audit(document)
+        XCTAssertNotNil(audit.globalError)
+        XCTAssertTrue(audit.findings.allSatisfy { $0.status == .undetermined })
+        XCTAssertFalse(DiagnosticReport(audit: audit).isConclusive)
+    }
+
+    func testDuplicateKeyPathLengthLimitsOfZeroAndOne() throws {
+        for limit in [0, 1] {
+            let parser = StrictJSONParser(maximumDuplicateKeyPathBytes: limit)
+            let document = try parser.parse(Data(#"{"a":1,"a":2}"#.utf8))
+
+            XCTAssertTrue(document.hasDuplicateKeys)
+            XCTAssertTrue(document.duplicateKeyPaths.isEmpty)
+            XCTAssertTrue(document.duplicateKeyPathsTruncated)
+            XCTAssertTrue(document.duplicateKeyPaths.allSatisfy { $0.utf8.count <= limit })
+
+            let audit = ConfigurationAuditor.audit(document)
+            XCTAssertNotNil(audit.globalError)
+            XCTAssertTrue(audit.findings.allSatisfy { $0.status == .undetermined })
+            XCTAssertFalse(DiagnosticReport(audit: audit).isConclusive)
+        }
+    }
+
+    func testDuplicateKeyPathCountAndLengthLimitsAreAppliedTogether() throws {
+        let parser = StrictJSONParser(maximumDuplicateKeyPaths: 2,
+                                      maximumDuplicateKeyPathBytes: 6)
+        let data = Data(#"{"a":1,"a":2,"long-key":3,"long-key":4,"b":5,"b":6,"c":7,"c":8}"#.utf8)
+        let document = try parser.parse(data)
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"a\"]", "$[\"b\"]"])
+        XCTAssertTrue(document.duplicateKeyPathsTruncated)
+        XCTAssertTrue(document.duplicateKeyPaths.allSatisfy { $0.utf8.count <= 6 })
+
+        let audit = ConfigurationAuditor.audit(document)
+        XCTAssertNotNil(audit.globalError)
+        XCTAssertTrue(audit.findings.allSatisfy { $0.status == .undetermined })
+        XCTAssertFalse(DiagnosticReport(audit: audit).isConclusive)
+    }
+
     func testDuplicatePathLengthIsBoundedForDeepNesting() throws {
         let parser = StrictJSONParser(maximumNestingDepth: 8,
                                       maximumDuplicateKeyPathBytes: 24)
