@@ -88,16 +88,16 @@ final class OfflineCoreTests: XCTestCase {
 
     func testStringTokenLimitRejectsOversizedStrings() throws {
         let parser = StrictJSONParser(maximumStringTokenBytes: 4)
-        XCTAssertNoThrow(try parser.parse(Data(#"\"ab\""#.utf8)))
-        XCTAssertThrowsError(try parser.parse(Data(#"\"abc\""#.utf8)))
-        XCTAssertThrowsError(try parser.parse(Data(#"{\"abc\":true}"#.utf8)))
+        XCTAssertNoThrow(try parser.parse(Data("\"ab\"".utf8)))
+        XCTAssertThrowsError(try parser.parse(Data("\"abc\"".utf8)))
+        XCTAssertThrowsError(try parser.parse(Data("{\"abc\":true}".utf8)))
     }
 
     func testNodeLimitCountsValuesAndObjectKeys() throws {
         let parser = StrictJSONParser(maximumNodeCount: 2)
         XCTAssertNoThrow(try parser.parse(Data("[true]".utf8)))
         XCTAssertThrowsError(try parser.parse(Data("[true,false]".utf8)))
-        XCTAssertThrowsError(try parser.parse(Data(#"{\"a\":true}"#.utf8)))
+        XCTAssertThrowsError(try parser.parse(Data("{\"a\":true}".utf8)))
     }
 
     func testUnicodeCanonicalEquivalentKeysRemainDistinct() throws {
