@@ -39,6 +39,36 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertFalse(document.duplicateKeyPathsTruncated)
     }
 
+    func testDuplicateKeyAtSmallObjectThreshold() throws {
+        let data = Data(#"{"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k0":8}"#.utf8)
+        let document = try StrictJSONParser().parse(data)
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"k0\"]"])
+        XCTAssertFalse(document.duplicateKeyPathsTruncated)
+    }
+
+    func testDuplicateOldKeyAfterSmallObjectKeySetPromotion() throws {
+        let data = Data(#"{"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"promote":8,"k0":9}"#.utf8)
+        let document = try StrictJSONParser().parse(data)
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"k0\"]"])
+        XCTAssertFalse(document.duplicateKeyPathsTruncated)
+    }
+
+    func testDuplicateKeyAppearingThreeTimes() throws {
+        let data = Data(#"{"flag":1,"flag":2,"flag":3}"#.utf8)
+        let document = try StrictJSONParser().parse(data)
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, [
+            "$[\"flag\"]",
+            "$[\"flag\"]"
+        ])
+        XCTAssertFalse(document.duplicateKeyPathsTruncated)
+    }
+
     func testFiveStatusesAndUnknownKeys() throws {
         let data = Data(#"{"ios_liquid_glass_enable":true,"ios_applet_liquid_glass_adapter":false,"ios_base_vc_liquid_glass_adapter_enable":"true","extra_flag":true}"#.utf8)
         let document = try StrictJSONParser().parse(data)
