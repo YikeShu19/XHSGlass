@@ -115,9 +115,9 @@ final class OfflineCoreTests: XCTestCase {
     }
 
     func testDuplicateKeyPathEscapesControlCharacters() throws {
-        let data = Data(#"{"line\\nbreak":true,"line\\nbreak":false}"#.utf8)
+        let data = Data(#"{"line\nbreak":true,"line\nbreak":false}"#.utf8)
         let document = try StrictJSONParser().parse(data)
-        XCTAssertEqual(document.duplicateKeyPaths, ["$[\\"line\\\\u000Abreak\\"]"])
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"line\\u000Abreak\"]"])
     }
 
     func testInvalidRawUTF8InsideStringIsRejected() {
