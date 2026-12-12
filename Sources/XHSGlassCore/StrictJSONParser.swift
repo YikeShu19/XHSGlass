@@ -338,7 +338,7 @@ public struct StrictJSONParser {
                 }
 
                 if byte < 0x80 {
-                    scalars.append(Unicode.Scalar(byte))
+                    scalars.append(Unicode.Scalar(UInt32(byte))!)
                     index += 1
                     continue
                 }
