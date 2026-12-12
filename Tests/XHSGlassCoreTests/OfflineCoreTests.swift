@@ -138,6 +138,16 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertThrowsError(try StrictJSONParser().parse(Data(#"{"trailing":true,}"#.utf8)))
     }
 
+    func testInputByteLimitAllowsExactBoundaryAndRejectsOneByteOver() throws {
+        let parser = StrictJSONParser(maximumInputBytes: 4)
+
+        XCTAssertNoThrow(try parser.parse(Data("null".utf8)))
+
+        XCTAssertThrowsError(try parser.parse(Data("null ".utf8))) { error in
+            XCTAssertEqual(error as? StrictJSONError, .inputTooLarge)
+        }
+    }
+
     func testRootContainerRespectsZeroNestingLimit() {
         let parser = StrictJSONParser(maximumNestingDepth: 0)
         XCTAssertThrowsError(try parser.parse(Data("{}".utf8)))
