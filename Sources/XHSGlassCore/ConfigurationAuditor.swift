@@ -58,12 +58,12 @@ public enum ConfigurationAuditor {
             )
         }
 
-        let values = Dictionary(pairs, uniquingKeysWith: { first, _ in first })
-        let knownKeys = Set(baseline.map(\.key))
-        let unknown = pairs.map(\.0).filter { !knownKeys.contains($0) }
+        let knownKeyBytes = Set(baseline.map { Data($0.key.utf8) })
+        let unknown = pairs.map(\.0).filter { !knownKeyBytes.contains(Data($0.utf8)) }
 
         let findings = baseline.map { item -> ConfigurationFinding in
-            guard let value = values[item.key] else {
+            let expectedKey = Data(item.key.utf8)
+            guard let value = pairs.first(where: { Data($0.0.utf8) == expectedKey })?.1 else {
                 return ConfigurationFinding(key: item.key, expectedValue: item.expectedValue,
                                              actualBoolean: nil, actualType: "不存在",
                                              status: .missing)

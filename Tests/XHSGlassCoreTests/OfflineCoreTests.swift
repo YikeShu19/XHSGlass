@@ -60,4 +60,27 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertThrowsError(try StrictJSONParser().parse(Data(#"{"number":01}"#.utf8)))
         XCTAssertThrowsError(try StrictJSONParser().parse(Data(#"{"trailing":true,}"#.utf8)))
     }
+    func testRootContainerRespectsZeroNestingLimit() {
+        let parser = StrictJSONParser(maximumNestingDepth: 0)
+        XCTAssertThrowsError(try parser.parse(Data("{}".utf8)))
+        XCTAssertThrowsError(try parser.parse(Data("[]".utf8)))
+        XCTAssertNoThrow(try parser.parse(Data("true".utf8)))
+    }
+
+    func testNestedContainerRespectsNestingLimit() {
+        let parser = StrictJSONParser(maximumNestingDepth: 1)
+        XCTAssertNoThrow(try parser.parse(Data("{\\"a\\":true}".utf8)))
+        XCTAssertThrowsError(try parser.parse(Data("{\\"a\\":{}}".utf8)))
+    }
+
+    func testEscapedAndLiteralEquivalentKeysAreDuplicates() throws {
+        let document = try StrictJSONParser().parse(Data(#"{\"a\":true,\"\\u0061\":false}"#.utf8))
+        XCTAssertEqual(document.duplicateKeyPaths.count, 1)
+    }
+
+    func testNegativeParserLimitsAreRejected() {
+        XCTAssertThrowsError(try StrictJSONParser(maximumInputBytes: -1).parse(Data("null".utf8)))
+        XCTAssertThrowsError(try StrictJSONParser(maximumNestingDepth: -1).parse(Data("null".utf8)))
+    }
+
 }

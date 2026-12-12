@@ -35,6 +35,7 @@ public enum StrictJSONError: Error, Equatable {
     case invalidNumber(Int)
     case trailingBytes(Int)
     case nestingLimitExceeded
+    case invalidParserLimits
 }
 
 /// 纯 Swift 严格 JSON 递归下降解析器。
@@ -49,8 +50,10 @@ public struct StrictJSONParser {
     }
 
     public func parse(_ data: Data) throws -> StrictJSONDocument {
+        guard maximumInputBytes >= 0, maximumNestingDepth >= 0 else {
+            throw StrictJSONError.invalidParserLimits
+        }
         guard data.count <= maximumInputBytes else { throw StrictJSONError.inputTooLarge }
-        guard String(data: data, encoding: .utf8) != nil else { throw StrictJSONError.invalidUTF8 }
 
         var scanner = Scanner(bytes: Array(data), maximumNestingDepth: maximumNestingDepth)
         let root = try scanner.parseValue(path: "$", depth: 0)
@@ -82,8 +85,12 @@ public struct StrictJSONParser {
             guard offset < bytes.count else { throw StrictJSONError.unexpectedEnd }
 
             switch bytes[offset] {
-            case 0x7B: return try parseObject(path: path, depth: depth + 1)
-            case 0x5B: return try parseArray(path: path, depth: depth + 1)
+            case 0x7B:
+                guard depth < maximumNestingDepth else { throw StrictJSONError.nestingLimitExceeded }
+                return try parseObject(path: path, depth: depth + 1)
+            case 0x5B:
+                guard depth < maximumNestingDepth else { throw StrictJSONError.nestingLimitExceeded }
+                return try parseArray(path: path, depth: depth + 1)
             case 0x22: return .string(try parseString())
             case 0x74:
                 try consumeLiteral("true")
@@ -105,7 +112,7 @@ public struct StrictJSONParser {
             offset += 1
             skipWhitespace()
             var pairs: [(String, StrictJSONValue)] = []
-            var seen = Set<String>()
+            var seen = Set<Data>()
 
             if consumeIf(0x7D) { return .object(pairs) }
 
@@ -115,8 +122,10 @@ public struct StrictJSONParser {
                     throw StrictJSONError.unexpectedToken(offset)
                 }
                 let key = try parseString()
-                let childPath = path + "." + key
-                if !seen.insert(key).inserted {
+                let childPath = path + "[\"" + key
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"") + "\"]"
+                if !seen.insert(Data(key.utf8)).inserted {
                     duplicateKeyPaths.append(childPath)
                 }
 
