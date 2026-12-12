@@ -31,6 +31,14 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertEqual(document.duplicateKeyPaths, ["$[\"outer\"][\"same\"]", "$[\"top\"]"])
     }
 
+    func testDuplicateDetectionAfterSmallObjectKeySetPromotion() throws {
+        let data = Data(#"{"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"later":1,"later":2}"#.utf8)
+        let document = try StrictJSONParser().parse(data)
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"later\"]"])
+        XCTAssertFalse(document.duplicateKeyPathsTruncated)
+    }
+
     func testFiveStatusesAndUnknownKeys() throws {
         let data = Data(#"{"ios_liquid_glass_enable":true,"ios_applet_liquid_glass_adapter":false,"ios_base_vc_liquid_glass_adapter_enable":"true","extra_flag":true}"#.utf8)
         let document = try StrictJSONParser().parse(data)
