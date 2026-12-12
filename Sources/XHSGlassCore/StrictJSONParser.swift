@@ -142,9 +142,7 @@ public struct StrictJSONParser {
                 }
                 try consumeNode()
                 let key = try parseString()
-                let childPath = path + "[\"" + key
-                    .replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "\"", with: "\\\"") + "\"]"
+                let childPath = path + "[\"" + escapePathKey(key) + "\"]"
                 if !seen.insert(Data(key.utf8)).inserted {
                     duplicateKeyPaths.append(childPath)
                 }
@@ -236,6 +234,22 @@ public struct StrictJSONParser {
                 }
             }
             throw StrictJSONError.unexpectedEnd
+        }
+
+        func escapePathKey(_ key: String) -> String {
+            var escaped = ""
+            for scalar in key.unicodeScalars {
+                switch scalar.value {
+                case 0x22: escaped += "\\\""
+                case 0x5C: escaped += "\\\\"
+                case 0x00...0x1F:
+                    let hex = String(scalar.value, radix: 16, uppercase: true)
+                    escaped += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+                default:
+                    escaped += String(scalar)
+                }
+            }
+            return escaped
         }
 
         func parseHexCodeUnit(at start: Int) throws -> UInt16 {
