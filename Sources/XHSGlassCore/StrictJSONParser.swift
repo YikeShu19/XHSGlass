@@ -287,7 +287,7 @@ public struct StrictJSONParser {
         /// 将已完成结构扫描的 JSON 字符串令牌直接解码为 Unicode 标量。
         /// 同时验证原始 UTF-8，避免为校验额外创建临时 String。
         func decodeString(from start: Int, to end: Int) throws -> String {
-            var scalars = String.UnicodeScalarView()
+            var decoded = ""
             var index = start + 1
             let contentEnd = end - 1
 
@@ -297,14 +297,14 @@ public struct StrictJSONParser {
                     index += 1
                     guard index < contentEnd else { throw StrictJSONError.invalidString(index) }
                     switch bytes[index] {
-                    case 0x22: scalars.append(Unicode.Scalar(0x22)!); index += 1
-                    case 0x5C: scalars.append(Unicode.Scalar(0x5C)!); index += 1
-                    case 0x2F: scalars.append(Unicode.Scalar(0x2F)!); index += 1
-                    case 0x62: scalars.append(Unicode.Scalar(0x08)!); index += 1
-                    case 0x66: scalars.append(Unicode.Scalar(0x0C)!); index += 1
-                    case 0x6E: scalars.append(Unicode.Scalar(0x0A)!); index += 1
-                    case 0x72: scalars.append(Unicode.Scalar(0x0D)!); index += 1
-                    case 0x74: scalars.append(Unicode.Scalar(0x09)!); index += 1
+                    case 0x22: decoded.unicodeScalars.append(Unicode.Scalar(0x22)!); index += 1
+                    case 0x5C: decoded.unicodeScalars.append(Unicode.Scalar(0x5C)!); index += 1
+                    case 0x2F: decoded.unicodeScalars.append(Unicode.Scalar(0x2F)!); index += 1
+                    case 0x62: decoded.unicodeScalars.append(Unicode.Scalar(0x08)!); index += 1
+                    case 0x66: decoded.unicodeScalars.append(Unicode.Scalar(0x0C)!); index += 1
+                    case 0x6E: decoded.unicodeScalars.append(Unicode.Scalar(0x0A)!); index += 1
+                    case 0x72: decoded.unicodeScalars.append(Unicode.Scalar(0x0D)!); index += 1
+                    case 0x74: decoded.unicodeScalars.append(Unicode.Scalar(0x09)!); index += 1
                     case 0x75:
                         let first = try parseHexCodeUnit(at: index + 1)
                         index += 5
@@ -330,7 +330,7 @@ public struct StrictJSONParser {
                         guard let scalar = Unicode.Scalar(scalarValue) else {
                             throw StrictJSONError.invalidString(index)
                         }
-                        scalars.append(scalar)
+                        decoded.unicodeScalars.append(scalar)
                     default:
                         throw StrictJSONError.invalidString(index)
                     }
@@ -338,7 +338,7 @@ public struct StrictJSONParser {
                 }
 
                 if byte < 0x80 {
-                    scalars.append(Unicode.Scalar(UInt32(byte))!)
+                    decoded.unicodeScalars.append(Unicode.Scalar(UInt32(byte))!)
                     index += 1
                     continue
                 }
@@ -390,11 +390,11 @@ public struct StrictJSONParser {
                 guard let scalar = Unicode.Scalar(scalarValue) else {
                     throw StrictJSONError.invalidUTF8
                 }
-                scalars.append(scalar)
+                decoded.unicodeScalars.append(scalar)
                 index += length
             }
 
-            return String(scalars)
+            return decoded
         }
 
         mutating func recordDuplicateKey(path: [PathComponent], key: String) {
