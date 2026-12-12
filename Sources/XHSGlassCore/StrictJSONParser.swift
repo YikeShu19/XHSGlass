@@ -241,15 +241,8 @@ public struct StrictJSONParser {
                     guard offset - start <= maximumStringTokenBytes else {
                         throw StrictJSONError.stringLimitExceeded
                     }
-                    let token = bytes[start..<offset]
-                    // JSON文本中的原始非转义字节必须是合法UTF-8；转义序列另行按UTF-16代理项规则检查。
-                    guard String(data: token, encoding: .utf8) != nil else {
-                        throw StrictJSONError.invalidUTF8
-                    }
-                    guard let decoded = try? JSONSerialization.jsonObject(with: token, options: [.fragmentsAllowed]) as? String else {
-                        throw StrictJSONError.invalidString(start)
-                    }
-                    return decoded
+                    // 在解析器内部直接解码，避免每个字符串都创建校验用 String 和 Foundation JSON 对象。
+                    return try decodeString(from: start, to: offset)
                 }
                 if byte < 0x20 { throw StrictJSONError.invalidString(offset) }
                 if byte == 0x5C {
@@ -289,6 +282,119 @@ public struct StrictJSONParser {
                 }
             }
             throw StrictJSONError.unexpectedEnd
+        }
+
+        /// 将已完成结构扫描的 JSON 字符串令牌直接解码为 Unicode 标量。
+        /// 同时验证原始 UTF-8，避免为校验额外创建临时 String。
+        func decodeString(from start: Int, to end: Int) throws -> String {
+            var scalars = String.UnicodeScalarView()
+            var index = start + 1
+            let contentEnd = end - 1
+
+            while index < contentEnd {
+                let byte = bytes[index]
+                if byte == 0x5C {
+                    index += 1
+                    guard index < contentEnd else { throw StrictJSONError.invalidString(index) }
+                    switch bytes[index] {
+                    case 0x22: scalars.append(Unicode.Scalar(0x22)!); index += 1
+                    case 0x5C: scalars.append(Unicode.Scalar(0x5C)!); index += 1
+                    case 0x2F: scalars.append(Unicode.Scalar(0x2F)!); index += 1
+                    case 0x62: scalars.append(Unicode.Scalar(0x08)!); index += 1
+                    case 0x66: scalars.append(Unicode.Scalar(0x0C)!); index += 1
+                    case 0x6E: scalars.append(Unicode.Scalar(0x0A)!); index += 1
+                    case 0x72: scalars.append(Unicode.Scalar(0x0D)!); index += 1
+                    case 0x74: scalars.append(Unicode.Scalar(0x09)!); index += 1
+                    case 0x75:
+                        let first = try parseHexCodeUnit(at: index + 1)
+                        index += 5
+                        let scalarValue: UInt32
+                        if (0xD800...0xDBFF).contains(first) {
+                            guard index + 5 < contentEnd,
+                                  bytes[index] == 0x5C, bytes[index + 1] == 0x75 else {
+                                throw StrictJSONError.invalidString(index)
+                            }
+                            let second = try parseHexCodeUnit(at: index + 2)
+                            guard (0xDC00...0xDFFF).contains(second) else {
+                                throw StrictJSONError.invalidString(index)
+                            }
+                            scalarValue = 0x10000
+                                + (UInt32(first - 0xD800) << 10)
+                                + UInt32(second - 0xDC00)
+                            index += 6
+                        } else if (0xDC00...0xDFFF).contains(first) {
+                            throw StrictJSONError.invalidString(index - 5)
+                        } else {
+                            scalarValue = UInt32(first)
+                        }
+                        guard let scalar = Unicode.Scalar(scalarValue) else {
+                            throw StrictJSONError.invalidString(index)
+                        }
+                        scalars.append(scalar)
+                    default:
+                        throw StrictJSONError.invalidString(index)
+                    }
+                    continue
+                }
+
+                if byte < 0x80 {
+                    scalars.append(Unicode.Scalar(byte))
+                    index += 1
+                    continue
+                }
+
+                let length: Int
+                var scalarValue: UInt32
+                switch byte {
+                case 0xC2...0xDF:
+                    length = 2
+                    scalarValue = UInt32(byte & 0x1F)
+                case 0xE0...0xEF:
+                    length = 3
+                    scalarValue = UInt32(byte & 0x0F)
+                case 0xF0...0xF4:
+                    length = 4
+                    scalarValue = UInt32(byte & 0x07)
+                default:
+                    throw StrictJSONError.invalidUTF8
+                }
+
+                guard index + length <= contentEnd else {
+                    throw StrictJSONError.invalidUTF8
+                }
+                let second = bytes[index + 1]
+                guard (0x80...0xBF).contains(second),
+                      !(byte == 0xE0 && second < 0xA0),
+                      !(byte == 0xED && second > 0x9F),
+                      !(byte == 0xF0 && second < 0x90),
+                      !(byte == 0xF4 && second > 0x8F) else {
+                    throw StrictJSONError.invalidUTF8
+                }
+                scalarValue = (scalarValue << 6) | UInt32(second & 0x3F)
+
+                if length >= 3 {
+                    let third = bytes[index + 2]
+                    guard (0x80...0xBF).contains(third) else {
+                        throw StrictJSONError.invalidUTF8
+                    }
+                    scalarValue = (scalarValue << 6) | UInt32(third & 0x3F)
+                }
+                if length == 4 {
+                    let fourth = bytes[index + 3]
+                    guard (0x80...0xBF).contains(fourth) else {
+                        throw StrictJSONError.invalidUTF8
+                    }
+                    scalarValue = (scalarValue << 6) | UInt32(fourth & 0x3F)
+                }
+
+                guard let scalar = Unicode.Scalar(scalarValue) else {
+                    throw StrictJSONError.invalidUTF8
+                }
+                scalars.append(scalar)
+                index += length
+            }
+
+            return String(scalars)
         }
 
         mutating func recordDuplicateKey(path: [PathComponent], key: String) {
