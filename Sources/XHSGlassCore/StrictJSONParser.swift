@@ -86,7 +86,7 @@ public struct StrictJSONParser {
         }
         guard data.count <= maximumInputBytes else { throw StrictJSONError.inputTooLarge }
 
-        var scanner = Scanner(bytes: Array(data),
+        var scanner = Scanner(bytes: data,
                                maximumNestingDepth: maximumNestingDepth,
                                maximumStringTokenBytes: maximumStringTokenBytes,
                                maximumNodeCount: maximumNodeCount,
@@ -116,6 +116,22 @@ public struct StrictJSONParser {
         var duplicateKeyPaths: [String] = []
         var hasDuplicateKeys = false
         var duplicateKeyPathsTruncated = false
+
+        /// 以 UTF-8 字节而非 Swift String 的规范等价语义比较对象键。
+        /// String 值复制通常共享底层存储，避免为每个键另建一份 Data 字节缓冲区。
+        private struct UTF8Key: Hashable {
+            let value: String
+
+            static func == (lhs: UTF8Key, rhs: UTF8Key) -> Bool {
+                lhs.value.utf8.elementsEqual(rhs.value.utf8)
+            }
+
+            func hash(into hasher: inout Hasher) {
+                let bytes = value.utf8
+                hasher.combine(bytes.count)
+                for byte in bytes { hasher.combine(byte) }
+            }
+        }
 
         enum PathComponent {
             case key(String)
@@ -167,7 +183,7 @@ public struct StrictJSONParser {
             offset += 1
             skipWhitespace()
             var pairs: [(String, StrictJSONValue)] = []
-            var seen = Set<Data>()
+            var seen = Set<UTF8Key>()
 
             if consumeIf(0x7D) { return .object(pairs) }
 
@@ -178,7 +194,7 @@ public struct StrictJSONParser {
                 }
                 try consumeNode()
                 let key = try parseString()
-                if !seen.insert(Data(key.utf8)).inserted {
+                if !seen.insert(UTF8Key(value: key)).inserted {
                     recordDuplicateKey(path: path, key: key)
                 }
 
@@ -225,7 +241,7 @@ public struct StrictJSONParser {
                     guard offset - start <= maximumStringTokenBytes else {
                         throw StrictJSONError.stringLimitExceeded
                     }
-                    let token = Data(bytes[start..<offset])
+                    let token = bytes[start..<offset]
                     // JSON文本中的原始非转义字节必须是合法UTF-8；转义序列另行按UTF-16代理项规则检查。
                     guard String(data: token, encoding: .utf8) != nil else {
                         throw StrictJSONError.invalidUTF8
