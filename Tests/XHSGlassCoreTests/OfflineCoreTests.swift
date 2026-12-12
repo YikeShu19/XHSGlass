@@ -104,4 +104,52 @@ final class OfflineCoreTests: XCTestCase {
         let document = try StrictJSONParser().parse(Data("{\"é\":true,\"é\":false}".utf8))
         XCTAssertTrue(document.duplicateKeyPaths.isEmpty)
     }
+
+    func testUnicodeSurrogatePairsAreValidated() throws {
+        let parser = StrictJSONParser()
+        XCTAssertNoThrow(try parser.parse(Data(#""\uD83D\uDE00""#.utf8)))
+        XCTAssertThrowsError(try parser.parse(Data(#""\uD83D""#.utf8)))
+        XCTAssertThrowsError(try parser.parse(Data(#""\uDE00""#.utf8)))
+        XCTAssertThrowsError(try parser.parse(Data(#""\uD83D\u0041""#.utf8)))
+        XCTAssertThrowsError(try parser.parse(Data(#""\uD83D\uD83D\uDE00""#.utf8)))
+    }
+
+    func testInvalidRawUTF8InsideStringIsRejected() {
+        let invalidUTF8 = Data([0x22, 0xC3, 0x28, 0x22])
+        XCTAssertThrowsError(try StrictJSONParser().parse(invalidUTF8)) { error in
+            XCTAssertEqual(error as? StrictJSONError, .invalidUTF8)
+        }
+    }
+
+    func testStringLimitCountsQuotesAndEscapedBytes() throws {
+        let exactLimit = StrictJSONParser(maximumStringTokenBytes: 4)
+        XCTAssertNoThrow(try exactLimit.parse(Data(#""ab""#.utf8)))
+        XCTAssertThrowsError(try exactLimit.parse(Data(#""\u0061""#.utf8)))
+    }
+
+    func testEmptyAndDuplicateBaselinesAreNotConclusive() throws {
+        let document = try StrictJSONParser().parse(Data("{}".utf8))
+        let empty = ConfigurationAuditor.audit(document, baseline: [])
+        XCTAssertNotNil(empty.globalError)
+        XCTAssertFalse(DiagnosticReport(audit: empty).isConclusive)
+
+        let repeated = [
+            ConfigurationBaseline.Item(key: "same", expectedValue: true),
+            ConfigurationBaseline.Item(key: "same", expectedValue: false)
+        ]
+        let duplicate = ConfigurationAuditor.audit(document, baseline: repeated)
+        XCTAssertTrue(duplicate.findings.allSatisfy { $0.status == .undetermined })
+        XCTAssertFalse(DiagnosticReport(audit: duplicate).isConclusive)
+    }
+
+    func testEmptyDiagnosticReportIsNotConclusive() {
+        let emptyResult = ConfigurationAuditResult(
+            findings: [],
+            unknownKeys: [],
+            duplicateKeyPaths: [],
+            globalError: nil
+        )
+        XCTAssertFalse(DiagnosticReport(audit: emptyResult).isConclusive)
+    }
+
 }
