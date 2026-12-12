@@ -104,7 +104,7 @@ public struct StrictJSONParser {
     }
 
     private struct Scanner {
-        let bytes: [UInt8]
+        let bytes: Data
         let maximumNestingDepth: Int
         let maximumStringTokenBytes: Int
         let maximumNodeCount: Int
