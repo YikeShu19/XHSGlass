@@ -60,6 +60,7 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertThrowsError(try StrictJSONParser().parse(Data(#"{"number":01}"#.utf8)))
         XCTAssertThrowsError(try StrictJSONParser().parse(Data(#"{"trailing":true,}"#.utf8)))
     }
+
     func testRootContainerRespectsZeroNestingLimit() {
         let parser = StrictJSONParser(maximumNestingDepth: 0)
         XCTAssertThrowsError(try parser.parse(Data("{}".utf8)))
@@ -69,12 +70,12 @@ final class OfflineCoreTests: XCTestCase {
 
     func testNestedContainerRespectsNestingLimit() {
         let parser = StrictJSONParser(maximumNestingDepth: 1)
-        XCTAssertNoThrow(try parser.parse(Data("{\\"a\\":true}".utf8)))
-        XCTAssertThrowsError(try parser.parse(Data("{\\"a\\":{}}".utf8)))
+        XCTAssertNoThrow(try parser.parse(Data(#"{"a":true}"#.utf8)))
+        XCTAssertThrowsError(try parser.parse(Data(#"{"a":{}}"#.utf8)))
     }
 
     func testEscapedAndLiteralEquivalentKeysAreDuplicates() throws {
-        let document = try StrictJSONParser().parse(Data(#"{\"a\":true,\"\\u0061\":false}"#.utf8))
+        let document = try StrictJSONParser().parse(Data(#"{"a":true,"\u0061":false}"#.utf8))
         XCTAssertEqual(document.duplicateKeyPaths.count, 1)
     }
 
@@ -83,4 +84,8 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertThrowsError(try StrictJSONParser(maximumNestingDepth: -1).parse(Data("null".utf8)))
     }
 
+    func testUnicodeCanonicalEquivalentKeysRemainDistinct() throws {
+        let document = try StrictJSONParser().parse(Data("{\"é\":true,\"é\":false}".utf8))
+        XCTAssertTrue(document.duplicateKeyPaths.isEmpty)
+    }
 }
