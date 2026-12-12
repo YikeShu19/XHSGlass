@@ -52,7 +52,7 @@ public enum ConfigurationAuditor {
             )
         }
 
-        guard document.duplicateKeyPaths.isEmpty else {
+        guard !document.hasDuplicateKeys else {
             return ConfigurationAuditResult(
                 findings: baseline.map {
                     ConfigurationFinding(key: $0.key, expectedValue: $0.expectedValue,
@@ -61,7 +61,9 @@ public enum ConfigurationAuditor {
                 },
                 unknownKeys: [],
                 duplicateKeyPaths: document.duplicateKeyPaths,
-                globalError: "检测到重复键，整份快照不参与逐键判断。"
+                globalError: document.duplicateKeyPathsTruncated
+                    ? "检测到重复键；部分诊断路径因资源上限未保存，整份快照不参与逐键判断。"
+                    : "检测到重复键，整份快照不参与逐键判断。"
             )
         }
 
