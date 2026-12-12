@@ -189,6 +189,10 @@ public struct StrictJSONParser {
                         throw StrictJSONError.stringLimitExceeded
                     }
                     let token = Data(bytes[start..<offset])
+                    // JSON文本中的原始非转义字节必须是合法UTF-8；转义序列另行按UTF-16代理项规则检查。
+                    guard String(data: token, encoding: .utf8) != nil else {
+                        throw StrictJSONError.invalidUTF8
+                    }
                     guard let decoded = try? JSONSerialization.jsonObject(with: token, options: [.fragmentsAllowed]) as? String else {
                         throw StrictJSONError.invalidString(start)
                     }
@@ -201,10 +205,23 @@ public struct StrictJSONParser {
                     let escape = bytes[offset]
                     if escape == 0x75 {
                         guard offset + 4 < bytes.count else { throw StrictJSONError.unexpectedEnd }
-                        for index in (offset + 1)...(offset + 4) where !isHex(bytes[index]) {
-                            throw StrictJSONError.invalidString(index)
-                        }
+                        let codeUnit = try parseHexCodeUnit(at: offset + 1)
                         offset += 5
+                        if (0xD800...0xDBFF).contains(codeUnit) {
+                            // 高代理项必须紧跟一个低代理项，不能跨越其他字符。
+                            guard offset + 5 < bytes.count,
+                                  bytes[offset] == 0x5C, bytes[offset + 1] == 0x75 else {
+                                throw StrictJSONError.invalidString(offset)
+                            }
+                            let low = try parseHexCodeUnit(at: offset + 2)
+                            guard (0xDC00...0xDFFF).contains(low) else {
+                                throw StrictJSONError.invalidString(offset)
+                            }
+                            offset += 6
+                        } else if (0xDC00...0xDFFF).contains(codeUnit) {
+                            // 不允许没有前导高代理项的孤立低代理项。
+                            throw StrictJSONError.invalidString(offset - 5)
+                        }
                     } else {
                         guard [0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74].contains(escape) else {
                             throw StrictJSONError.invalidString(offset)
@@ -219,6 +236,25 @@ public struct StrictJSONParser {
                 }
             }
             throw StrictJSONError.unexpectedEnd
+        }
+
+        func parseHexCodeUnit(at start: Int) throws -> UInt16 {
+            guard start >= 0, start + 3 < bytes.count else {
+                throw StrictJSONError.unexpectedEnd
+            }
+            var value: UInt16 = 0
+            for index in start...(start + 3) {
+                let byte = bytes[index]
+                let digit: UInt16
+                switch byte {
+                case 0x30...0x39: digit = UInt16(byte - 0x30)
+                case 0x41...0x46: digit = UInt16(byte - 0x41 + 10)
+                case 0x61...0x66: digit = UInt16(byte - 0x61 + 10)
+                default: throw StrictJSONError.invalidString(index)
+                }
+                value = (value << 4) | digit
+            }
+            return value
         }
 
         mutating func parseNumber() throws -> String {
