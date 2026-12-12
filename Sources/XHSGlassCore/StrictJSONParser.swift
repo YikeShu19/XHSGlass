@@ -1,0 +1,240 @@
+import Foundation
+
+/// 保留对象键值对顺序的 JSON 值。对象不转换为 Dictionary，以免丢失重复键。
+public indirect enum StrictJSONValue {
+    case object([(String, StrictJSONValue)])
+    case array([StrictJSONValue])
+    case string(String)
+    case number(String)
+    case boolean(Bool)
+    case null
+
+    public var objectPairs: [(String, StrictJSONValue)]? {
+        guard case let .object(pairs) = self else { return nil }
+        return pairs
+    }
+
+    public var strictBoolean: Bool? {
+        guard case let .boolean(value) = self else { return nil }
+        return value
+    }
+}
+
+public struct StrictJSONDocument {
+    public let root: StrictJSONValue
+    /// 重复键所在路径；包含嵌套对象中的重复键。
+    public let duplicateKeyPaths: [String]
+}
+
+public enum StrictJSONError: Error, Equatable {
+    case inputTooLarge
+    case invalidUTF8
+    case unexpectedEnd
+    case unexpectedToken(Int)
+    case invalidString(Int)
+    case invalidNumber(Int)
+    case trailingBytes(Int)
+    case nestingLimitExceeded
+}
+
+/// 纯 Swift 严格 JSON 递归下降解析器。
+/// 不依赖 JSONSerialization 将对象转换为字典，因此能够在解析时发现重复键。
+public struct StrictJSONParser {
+    public let maximumInputBytes: Int
+    public let maximumNestingDepth: Int
+
+    public init(maximumInputBytes: Int = 8 * 1024 * 1024, maximumNestingDepth: Int = 128) {
+        self.maximumInputBytes = maximumInputBytes
+        self.maximumNestingDepth = maximumNestingDepth
+    }
+
+    public func parse(_ data: Data) throws -> StrictJSONDocument {
+        guard data.count <= maximumInputBytes else { throw StrictJSONError.inputTooLarge }
+        guard String(data: data, encoding: .utf8) != nil else { throw StrictJSONError.invalidUTF8 }
+
+        var scanner = Scanner(bytes: Array(data), maximumNestingDepth: maximumNestingDepth)
+        let root = try scanner.parseValue(path: "$", depth: 0)
+        scanner.skipWhitespace()
+        guard scanner.isAtEnd else { throw StrictJSONError.trailingBytes(scanner.offset) }
+        return StrictJSONDocument(root: root, duplicateKeyPaths: scanner.duplicateKeyPaths)
+    }
+
+    private struct Scanner {
+        let bytes: [UInt8]
+        let maximumNestingDepth: Int
+        var offset = 0
+        var duplicateKeyPaths: [String] = []
+
+        var isAtEnd: Bool { offset >= bytes.count }
+
+        mutating func skipWhitespace() {
+            while offset < bytes.count {
+                switch bytes[offset] {
+                case 0x20, 0x09, 0x0A, 0x0D: offset += 1
+                default: return
+                }
+            }
+        }
+
+        mutating func parseValue(path: String, depth: Int) throws -> StrictJSONValue {
+            guard depth <= maximumNestingDepth else { throw StrictJSONError.nestingLimitExceeded }
+            skipWhitespace()
+            guard offset < bytes.count else { throw StrictJSONError.unexpectedEnd }
+
+            switch bytes[offset] {
+            case 0x7B: return try parseObject(path: path, depth: depth + 1)
+            case 0x5B: return try parseArray(path: path, depth: depth + 1)
+            case 0x22: return .string(try parseString())
+            case 0x74:
+                try consumeLiteral("true")
+                return .boolean(true)
+            case 0x66:
+                try consumeLiteral("false")
+                return .boolean(false)
+            case 0x6E:
+                try consumeLiteral("null")
+                return .null
+            case 0x2D, 0x30...0x39:
+                return .number(try parseNumber())
+            default:
+                throw StrictJSONError.unexpectedToken(offset)
+            }
+        }
+
+        mutating func parseObject(path: String, depth: Int) throws -> StrictJSONValue {
+            offset += 1
+            skipWhitespace()
+            var pairs: [(String, StrictJSONValue)] = []
+            var seen = Set<String>()
+
+            if consumeIf(0x7D) { return .object(pairs) }
+
+            while true {
+                skipWhitespace()
+                guard offset < bytes.count, bytes[offset] == 0x22 else {
+                    throw StrictJSONError.unexpectedToken(offset)
+                }
+                let key = try parseString()
+                let childPath = path + "." + key
+                if !seen.insert(key).inserted {
+                    duplicateKeyPaths.append(childPath)
+                }
+
+                skipWhitespace()
+                guard consumeIf(0x3A) else { throw StrictJSONError.unexpectedToken(offset) }
+                let value = try parseValue(path: childPath, depth: depth)
+                pairs.append((key, value))
+
+                skipWhitespace()
+                if consumeIf(0x7D) { break }
+                guard consumeIf(0x2C) else { throw StrictJSONError.unexpectedToken(offset) }
+            }
+            return .object(pairs)
+        }
+
+        mutating func parseArray(path: String, depth: Int) throws -> StrictJSONValue {
+            offset += 1
+            skipWhitespace()
+            var values: [StrictJSONValue] = []
+            if consumeIf(0x5D) { return .array(values) }
+
+            while true {
+                let childPath = path + "[\(values.count)]"
+                values.append(try parseValue(path: childPath, depth: depth))
+                skipWhitespace()
+                if consumeIf(0x5D) { break }
+                guard consumeIf(0x2C) else { throw StrictJSONError.unexpectedToken(offset) }
+            }
+            return .array(values)
+        }
+
+        mutating func parseString() throws -> String {
+            let start = offset
+            guard consumeIf(0x22) else { throw StrictJSONError.invalidString(offset) }
+
+            while offset < bytes.count {
+                let byte = bytes[offset]
+                if byte == 0x22 {
+                    offset += 1
+                    let token = Data(bytes[start..<offset])
+                    guard let decoded = try? JSONSerialization.jsonObject(with: token, options: [.fragmentsAllowed]) as? String else {
+                        throw StrictJSONError.invalidString(start)
+                    }
+                    return decoded
+                }
+                if byte < 0x20 { throw StrictJSONError.invalidString(offset) }
+                if byte == 0x5C {
+                    offset += 1
+                    guard offset < bytes.count else { throw StrictJSONError.unexpectedEnd }
+                    let escape = bytes[offset]
+                    if escape == 0x75 {
+                        guard offset + 4 < bytes.count else { throw StrictJSONError.unexpectedEnd }
+                        for index in (offset + 1)...(offset + 4) where !isHex(bytes[index]) {
+                            throw StrictJSONError.invalidString(index)
+                        }
+                        offset += 5
+                    } else {
+                        guard [0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74].contains(escape) else {
+                            throw StrictJSONError.invalidString(offset)
+                        }
+                        offset += 1
+                    }
+                } else {
+                    offset += 1
+                }
+            }
+            throw StrictJSONError.unexpectedEnd
+        }
+
+        mutating func parseNumber() throws -> String {
+            let start = offset
+            _ = consumeIf(0x2D)
+
+            if consumeIf(0x30) {
+                if offset < bytes.count, isDigit(bytes[offset]) { throw StrictJSONError.invalidNumber(offset) }
+            } else {
+                guard consumeDigits(firstMustBeNonZero: true) else { throw StrictJSONError.invalidNumber(offset) }
+            }
+
+            if consumeIf(0x2E) {
+                guard consumeDigits(firstMustBeNonZero: false) else { throw StrictJSONError.invalidNumber(offset) }
+            }
+            if offset < bytes.count, bytes[offset] == 0x65 || bytes[offset] == 0x45 {
+                offset += 1
+                if offset < bytes.count, bytes[offset] == 0x2B || bytes[offset] == 0x2D { offset += 1 }
+                guard consumeDigits(firstMustBeNonZero: false) else { throw StrictJSONError.invalidNumber(offset) }
+            }
+            return String(decoding: bytes[start..<offset], as: UTF8.self)
+        }
+
+        mutating func consumeDigits(firstMustBeNonZero: Bool) -> Bool {
+            let start = offset
+            if firstMustBeNonZero {
+                guard offset < bytes.count, (0x31...0x39).contains(bytes[offset]) else { return false }
+                offset += 1
+            }
+            while offset < bytes.count, isDigit(bytes[offset]) { offset += 1 }
+            return offset > start
+        }
+
+        mutating func consumeLiteral(_ literal: String) throws {
+            let expected = Array(literal.utf8)
+            guard offset + expected.count <= bytes.count,
+                  Array(bytes[offset..<(offset + expected.count)]) == expected else {
+                throw StrictJSONError.unexpectedToken(offset)
+            }
+            offset += expected.count
+        }
+
+        mutating func consumeIf(_ byte: UInt8) -> Bool {
+            guard offset < bytes.count, bytes[offset] == byte else { return false }
+            offset += 1
+            return true
+        }
+
+        func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
+        func isHex(_ byte: UInt8) -> Bool {
+            (0x30...0x39).contains(byte) || (0x41...0x46).contains(byte) || (0x61...0x66).contains(byte)
+        }
+    }
+}
