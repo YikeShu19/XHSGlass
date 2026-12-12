@@ -132,6 +132,39 @@ final class OfflineCoreTests: XCTestCase {
         }
     }
 
+    func testStringDecoderPreservesEscapesAndUnicode() throws {
+        let escaped = Data(#"\"\\\"\\\\\\/\\b\\f\\n\\r\\t\""#.utf8)
+        let escapedDocument = try StrictJSONParser().parse(escaped)
+        guard case let .string(escapedValue) = escapedDocument.root else {
+            return XCTFail("字符串令牌应解码为字符串")
+        }
+        XCTAssertEqual(escapedValue, "\"\\/\\u{8}\\u{C}\\n\\r\\t")
+
+        let unicodeDocument = try StrictJSONParser().parse(Data(#"\"\\u4E2D\\uD83D\\uDE00\""#.utf8))
+        guard case let .string(unicodeValue) = unicodeDocument.root else {
+            return XCTFail("Unicode转义应解码为字符串")
+        }
+        XCTAssertEqual(unicodeValue, "中😀")
+
+        let rawUnicodeDocument = try StrictJSONParser().parse(Data("\"中文😀\"".utf8))
+        guard case let .string(rawUnicodeValue) = rawUnicodeDocument.root else {
+            return XCTFail("原始UTF-8应解码为字符串")
+        }
+        XCTAssertEqual(rawUnicodeValue, "中文😀")
+    }
+
+    func testStringDecoderRejectsInvalidUTF8ScalarSequences() {
+        let invalidSequences: [Data] = [
+            Data([0x22, 0xC0, 0xAF, 0x22]),
+            Data([0x22, 0xED, 0xA0, 0x80, 0x22]),
+            Data([0x22, 0xF4, 0x90, 0x80, 0x80, 0x22]),
+            Data([0x22, 0xE2, 0x82, 0x22])
+        ]
+        for data in invalidSequences {
+            XCTAssertThrowsError(try StrictJSONParser().parse(data))
+        }
+    }
+
     func testStringLimitCountsQuotesAndEscapedBytes() throws {
         let exactLimit = StrictJSONParser(maximumStringTokenBytes: 4)
         XCTAssertNoThrow(try exactLimit.parse(Data(#""ab""#.utf8)))
