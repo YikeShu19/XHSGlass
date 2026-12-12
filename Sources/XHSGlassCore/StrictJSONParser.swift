@@ -36,6 +36,8 @@ public enum StrictJSONError: Error, Equatable {
     case trailingBytes(Int)
     case nestingLimitExceeded
     case invalidParserLimits
+    case stringLimitExceeded
+    case nodeLimitExceeded
 }
 
 /// 纯 Swift 严格 JSON 递归下降解析器。
@@ -43,19 +45,32 @@ public enum StrictJSONError: Error, Equatable {
 public struct StrictJSONParser {
     public let maximumInputBytes: Int
     public let maximumNestingDepth: Int
+    /// 单个JSON字符串令牌的最大字节数，包含引号与转义字符。
+    public let maximumStringTokenBytes: Int
+    /// 解析节点总数上限；对象键和值分别计数。
+    public let maximumNodeCount: Int
 
-    public init(maximumInputBytes: Int = 8 * 1024 * 1024, maximumNestingDepth: Int = 128) {
+    public init(maximumInputBytes: Int = 8 * 1024 * 1024,
+                maximumNestingDepth: Int = 128,
+                maximumStringTokenBytes: Int = 1024 * 1024,
+                maximumNodeCount: Int = 100_000) {
         self.maximumInputBytes = maximumInputBytes
         self.maximumNestingDepth = maximumNestingDepth
+        self.maximumStringTokenBytes = maximumStringTokenBytes
+        self.maximumNodeCount = maximumNodeCount
     }
 
     public func parse(_ data: Data) throws -> StrictJSONDocument {
-        guard maximumInputBytes >= 0, maximumNestingDepth >= 0 else {
+        guard maximumInputBytes >= 0, maximumNestingDepth >= 0,
+              maximumStringTokenBytes >= 0, maximumNodeCount >= 0 else {
             throw StrictJSONError.invalidParserLimits
         }
         guard data.count <= maximumInputBytes else { throw StrictJSONError.inputTooLarge }
 
-        var scanner = Scanner(bytes: Array(data), maximumNestingDepth: maximumNestingDepth)
+        var scanner = Scanner(bytes: Array(data),
+                               maximumNestingDepth: maximumNestingDepth,
+                               maximumStringTokenBytes: maximumStringTokenBytes,
+                               maximumNodeCount: maximumNodeCount)
         let root = try scanner.parseValue(path: "$", depth: 0)
         scanner.skipWhitespace()
         guard scanner.isAtEnd else { throw StrictJSONError.trailingBytes(scanner.offset) }
@@ -65,7 +80,10 @@ public struct StrictJSONParser {
     private struct Scanner {
         let bytes: [UInt8]
         let maximumNestingDepth: Int
+        let maximumStringTokenBytes: Int
+        let maximumNodeCount: Int
         var offset = 0
+        var nodeCount = 0
         var duplicateKeyPaths: [String] = []
 
         var isAtEnd: Bool { offset >= bytes.count }
@@ -83,6 +101,7 @@ public struct StrictJSONParser {
             guard depth <= maximumNestingDepth else { throw StrictJSONError.nestingLimitExceeded }
             skipWhitespace()
             guard offset < bytes.count else { throw StrictJSONError.unexpectedEnd }
+            try consumeNode()
 
             switch bytes[offset] {
             case 0x7B:
@@ -121,6 +140,7 @@ public struct StrictJSONParser {
                 guard offset < bytes.count, bytes[offset] == 0x22 else {
                     throw StrictJSONError.unexpectedToken(offset)
                 }
+                try consumeNode()
                 let key = try parseString()
                 let childPath = path + "[\"" + key
                     .replacingOccurrences(of: "\\", with: "\\\\")
@@ -165,6 +185,9 @@ public struct StrictJSONParser {
                 let byte = bytes[offset]
                 if byte == 0x22 {
                     offset += 1
+                    guard offset - start <= maximumStringTokenBytes else {
+                        throw StrictJSONError.stringLimitExceeded
+                    }
                     let token = Data(bytes[start..<offset])
                     guard let decoded = try? JSONSerialization.jsonObject(with: token, options: [.fragmentsAllowed]) as? String else {
                         throw StrictJSONError.invalidString(start)
@@ -190,6 +213,9 @@ public struct StrictJSONParser {
                     }
                 } else {
                     offset += 1
+                }
+                if offset - start > maximumStringTokenBytes {
+                    throw StrictJSONError.stringLimitExceeded
                 }
             }
             throw StrictJSONError.unexpectedEnd
@@ -233,6 +259,13 @@ public struct StrictJSONParser {
                 throw StrictJSONError.unexpectedToken(offset)
             }
             offset += expected.count
+        }
+
+        mutating func consumeNode() throws {
+            guard nodeCount < maximumNodeCount else {
+                throw StrictJSONError.nodeLimitExceeded
+            }
+            nodeCount += 1
         }
 
         mutating func consumeIf(_ byte: UInt8) -> Bool {
