@@ -32,6 +32,26 @@ public struct ConfigurationAuditResult: Sendable {
 public enum ConfigurationAuditor {
     public static func audit(_ document: StrictJSONDocument,
                              baseline: [ConfigurationBaseline.Item] = ConfigurationBaseline.items) -> ConfigurationAuditResult {
+        let baselineKeyBytes = baseline.map { Data($0.key.utf8) }
+        let uniqueBaselineKeys = Set(baselineKeyBytes)
+        guard !baseline.isEmpty,
+              baseline.allSatisfy({ !$0.key.isEmpty }),
+              uniqueBaselineKeys.count == baseline.count else {
+            let reason = baseline.isEmpty
+                ? "配置基准为空，无法进行有效检查。"
+                : "配置基准包含空键或重复键，无法进行可靠判断。"
+            return ConfigurationAuditResult(
+                findings: baseline.map {
+                    ConfigurationFinding(key: $0.key, expectedValue: $0.expectedValue,
+                                          actualBoolean: nil, actualType: "基准定义无效",
+                                          status: .undetermined)
+                },
+                unknownKeys: [],
+                duplicateKeyPaths: document.duplicateKeyPaths,
+                globalError: reason
+            )
+        }
+
         guard document.duplicateKeyPaths.isEmpty else {
             return ConfigurationAuditResult(
                 findings: baseline.map {
