@@ -89,6 +89,31 @@ final class OfflineCoreTests: XCTestCase {
         XCTAssertFalse(DiagnosticReport(audit: result).isConclusive)
     }
 
+    func testDuplicateUnknownKeyMakesAuditUndetermined() throws {
+        let data = Data(#"{"extra_flag":true,"extra_flag":false}"#.utf8)
+        let document = try StrictJSONParser().parse(data)
+        let result = ConfigurationAuditor.audit(document)
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"extra_flag\"]"])
+        XCTAssertTrue(result.findings.allSatisfy { $0.status == .undetermined })
+        XCTAssertTrue(result.unknownKeys.isEmpty)
+        XCTAssertNotNil(result.globalError)
+        XCTAssertFalse(DiagnosticReport(audit: result).isConclusive)
+    }
+
+    func testNestedDuplicateKeyMakesEntireAuditUndetermined() throws {
+        let data = Data(#"{"ios_liquid_glass_enable":true,"extra":{"flag":1,"flag":2}}"#.utf8)
+        let document = try StrictJSONParser().parse(data)
+        let result = ConfigurationAuditor.audit(document)
+
+        XCTAssertTrue(document.hasDuplicateKeys)
+        XCTAssertEqual(document.duplicateKeyPaths, ["$[\"extra\"][\"flag\"]"])
+        XCTAssertTrue(result.findings.allSatisfy { $0.status == .undetermined })
+        XCTAssertNotNil(result.globalError)
+        XCTAssertFalse(DiagnosticReport(audit: result).isConclusive)
+    }
+
     func testNonObjectRootIsUndetermined() throws {
         let document = try StrictJSONParser().parse(Data("[true,false]".utf8))
         let result = ConfigurationAuditor.audit(document)
