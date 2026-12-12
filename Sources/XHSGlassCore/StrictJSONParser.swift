@@ -184,6 +184,8 @@ public struct StrictJSONParser {
             skipWhitespace()
             var pairs: [(String, StrictJSONValue)] = []
             var seen = Set<UTF8Key>()
+            var hasPromotedKeySet = false
+            let smallObjectKeyThreshold = 8
 
             if consumeIf(0x7D) { return .object(pairs) }
 
@@ -194,7 +196,24 @@ public struct StrictJSONParser {
                 }
                 try consumeNode()
                 let key = try parseString()
-                if !seen.insert(UTF8Key(value: key)).inserted {
+                let isDuplicate: Bool
+                if hasPromotedKeySet {
+                    isDuplicate = !seen.insert(UTF8Key(value: key)).inserted
+                } else if pairs.contains(where: { $0.0.utf8.elementsEqual(key.utf8) }) {
+                    // 小对象直接检查已有键，避免为每个只有少量键的对象分配哈希表。
+                    isDuplicate = true
+                } else if pairs.count >= smallObjectKeyThreshold {
+                    // 键数超过小对象阈值后再建立集合，后续查重保持近似 O(1)。
+                    seen.reserveCapacity(pairs.count + 1)
+                    for pair in pairs {
+                        seen.insert(UTF8Key(value: pair.0))
+                    }
+                    hasPromotedKeySet = true
+                    isDuplicate = !seen.insert(UTF8Key(value: key)).inserted
+                } else {
+                    isDuplicate = false
+                }
+                if isDuplicate {
                     recordDuplicateKey(path: path, key: key)
                 }
 
