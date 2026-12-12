@@ -17,6 +17,7 @@ public struct DiagnosticReport: Sendable {
     }
 
     public var isConclusive: Bool {
+        totalCount > 0 &&
         audit.globalError == nil &&
         audit.findings.allSatisfy { $0.status != .undetermined }
     }
